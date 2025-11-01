@@ -78,16 +78,179 @@ house.add(walls)
 
 
 
-//ghost
+// ghosts (configurable)
+const DEFAULT_GHOST_COUNT = 6 // edit this default or use the GUI to change at runtime
+const ghostColors = ['#ff00ff', '#00ff00', '#0000ff', '#ff8800', '#88ffea', '#ffd1ff']
+let ghosts = []
+let ghostParams = []
 
-const ghost1 = new THREE.PointLight('#ff00ff', 2, 3)
-scene.add(ghost1)
+// GUI (runtime controls)
+const gui = new GUI()
+const ghostSettings = {
+    count: DEFAULT_GHOST_COUNT,
+    shadows: true
+}
 
-const ghost2 = new THREE.PointLight('#00ff00', 2, 3)
-scene.add(ghost2)
+function recreateGhosts() {
+    // remove existing ghosts from scene
+    ghosts.forEach(g => scene.remove(g))
+    ghosts = []
 
-const ghost3 = new THREE.PointLight('#0000ff', 2, 3)
-scene.add(ghost3)
+    // ensure params array has entries for each ghost
+    for (let i = 0; i < ghostSettings.count; i++) {
+        if (!ghostParams[i]) {
+            ghostParams[i] = {
+                speed: 0.2 + i * 0.05,
+                radius: 4 + i * 1.5,
+                offset: Math.random() * Math.PI * 2,
+                heightMult: 3 + i * 0.5,
+                baseHeight: 0.1 + i * 0.05,
+                color: ghostColors[i % ghostColors.length]
+            }
+        }
+    }
+
+    for (let i = 0; i < ghostSettings.count; i++) {
+        const p = ghostParams[i]
+        const color = p.color || ghostColors[i % ghostColors.length]
+        const ghost = new THREE.PointLight(color, 2, 3)
+        ghost.castShadow = !!ghostSettings.shadows
+        if (ghost.castShadow) {
+            // default map size, overridable by quality settings
+            ghost.shadow.mapSize.width = 256
+            ghost.shadow.mapSize.height = 256
+            ghost.shadow.camera.near = 0.1
+            ghost.shadow.camera.far = 20
+        }
+        scene.add(ghost)
+        ghosts.push(ghost)
+    }
+}
+
+// initial creation
+recreateGhosts()
+
+// GUI controls
+gui.add(ghostSettings, 'count').min(0).max(20).step(1).name('Ghost Count').onChange(recreateGhosts)
+gui.add(ghostSettings, 'shadows').name('Ghost Shadows').onChange(() => {
+    // just recreate to apply shadow settings
+    recreateGhosts()
+})
+
+// per-ghost params and utilities
+const ghostFolder = gui.addFolder('Ghosts')
+const qualitySettings = { quality: 'medium' }
+
+function applyQuality() {
+    const q = qualitySettings.quality
+    const size = q === 'low' ? 128 : q === 'high' ? 1024 : 256
+    ghosts.forEach(g => {
+        if (g.castShadow) {
+            g.shadow.mapSize.width = size
+            g.shadow.mapSize.height = size
+            // flag to update
+            if (g.shadow.map) g.shadow.map.dispose()
+        }
+    })
+}
+
+function randomizeGhosts() {
+    for (let i = 0; i < ghostSettings.count; i++) {
+        ghostParams[i] = {
+            speed: 0.1 + Math.random() * 0.8,
+            radius: 2 + Math.random() * 10,
+            offset: Math.random() * Math.PI * 2,
+            heightMult: 1 + Math.random() * 4,
+            baseHeight: 0.05 + Math.random() * 0.8,
+            color: '#' + Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0')
+        }
+    }
+    recreateGhosts()
+    applyQuality()
+}
+
+function resetGhosts() {
+    ghostParams = []
+    recreateGhosts()
+    applyQuality()
+}
+
+ghostFolder.add({ randomize: randomizeGhosts }, 'randomize').name('Randomize')
+ghostFolder.add({ reset: resetGhosts }, 'reset').name('Reset Defaults')
+ghostFolder.open()
+
+// Per-ghost editor
+const perGhost = {
+    selected: 0,
+    speed: 0.2,
+    radius: 4,
+    offset: 0,
+    heightMult: 3,
+    baseHeight: 0.1,
+    color: ghostColors[0]
+}
+
+function syncSelectedToParams() {
+    const i = Math.max(0, Math.min(ghostSettings.count - 1, perGhost.selected))
+    if (!ghostParams[i]) {
+        // ensure there's a param entry
+        ghostParams[i] = {
+            speed: 0.2 + i * 0.05,
+            radius: 4 + i * 1.5,
+            offset: Math.random() * Math.PI * 2,
+            heightMult: 3 + i * 0.5,
+            baseHeight: 0.1 + i * 0.05,
+            color: ghostColors[i % ghostColors.length]
+        }
+    }
+    const p = ghostParams[i]
+    perGhost.speed = p.speed
+    perGhost.radius = p.radius
+    perGhost.offset = p.offset
+    perGhost.heightMult = p.heightMult
+    perGhost.baseHeight = p.baseHeight
+    perGhost.color = p.color
+}
+
+function writeParamsFromEditor() {
+    const i = Math.max(0, Math.min(ghostSettings.count - 1, perGhost.selected))
+    ghostParams[i] = {
+        speed: perGhost.speed,
+        radius: perGhost.radius,
+        offset: perGhost.offset,
+        heightMult: perGhost.heightMult,
+        baseHeight: perGhost.baseHeight,
+        color: perGhost.color
+    }
+    // update the actual light color immediately if exists
+    if (ghosts[i]) ghosts[i].color.set(perGhost.color)
+}
+
+const editorFolder = gui.addFolder('Edit Ghost')
+editorFolder.add(perGhost, 'selected').min(0).max(19).step(1).name('Ghost Index').onChange(() => { syncSelectedToParams() })
+editorFolder.add(perGhost, 'speed').min(0).max(2).step(0.01).onChange(writeParamsFromEditor)
+editorFolder.add(perGhost, 'radius').min(0).max(20).step(0.1).onChange(writeParamsFromEditor)
+editorFolder.add(perGhost, 'offset').min(0).max(Math.PI * 2).step(0.01).onChange(writeParamsFromEditor)
+editorFolder.add(perGhost, 'heightMult').min(0).max(10).step(0.1).onChange(writeParamsFromEditor)
+editorFolder.add(perGhost, 'baseHeight').min(0).max(2).step(0.01).onChange(writeParamsFromEditor)
+editorFolder.addColor(perGhost, 'color').onChange(writeParamsFromEditor)
+editorFolder.open()
+
+// initialize editor values
+syncSelectedToParams()
+
+const qualityFolder = gui.addFolder('Quality')
+qualityFolder.add(qualitySettings, 'quality', ['low', 'medium', 'high']).name('Shadow Quality').onChange(applyQuality)
+qualityFolder.open()
+
+// toggle GUI with 'G'
+window.addEventListener('keydown', (e) => {
+    if (e.key && e.key.toLowerCase() === 'g') {
+        const el = gui.domElement
+        if (el.style.display === 'none') el.style.display = ''
+        else el.style.display = 'none'
+    }
+})
 
 
 // Floor
@@ -317,20 +480,25 @@ const tick = () =>
     const elapsedTime = clock.getElapsedTime()
 
 
-    const ghost1angle = elapsedTime * 0.28
-    ghost1.position.x = Math.cos(ghost1angle) * 4
-    ghost1.position.z = Math.sin(ghost1angle) * 4 
-    ghost1.position.y = Math.abs(Math.sin(elapsedTime * 3)) + 0.1
-
-    const ghost2angle = -elapsedTime * 0.3
-    ghost2.position.x = Math.cos(ghost2angle) * 9
-    ghost2.position.y = Math.abs(Math.sin(ghost2angle)) + 0.2
-    ghost2.position.z = Math.sin(ghost2angle) * 9
-
-    const ghost3angle = elapsedTime * Math.sin(elapsedTime * 0.5) * 0.4
-    ghost3.position.x = Math.cos(ghost3angle) * 4
-    ghost3.position.y = Math.abs(Math.sin(ghost3angle)) + 0.3
-    ghost3.position.z = Math.sin(ghost3angle) * 4
+    // animate ghosts
+    const t = elapsedTime
+    ghosts.forEach((g, i) => {
+        // vary speed and radius per ghost using ghostParams
+        const p = ghostParams[i] || {
+            speed: 0.2 + i * 0.05,
+            radius: 4 + i * 1.5,
+            offset: i,
+            heightMult: 3 + i * 0.5,
+            baseHeight: 0.1 + i * 0.1,
+            color: ghostColors[i % ghostColors.length]
+        }
+        const angle = t * (i % 2 === 0 ? 1 : -1) * p.speed
+        g.position.x = Math.cos(angle + p.offset) * p.radius
+        g.position.z = Math.sin(angle + p.offset) * p.radius
+        g.position.y = Math.abs(Math.sin(t * p.heightMult + p.offset)) + p.baseHeight
+        // apply color live if changed
+        if (p.color && g.color) g.color.set(p.color)
+    })
 
     // Update controls
     controls.update()
